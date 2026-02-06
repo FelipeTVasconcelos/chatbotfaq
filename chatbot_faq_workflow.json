@@ -1,0 +1,379 @@
+{
+  "name": "Chatbot FAQ Acadêmico",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "faq-chatbot",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "d416c39f-f07d-442b-902b-7dacb1969582",
+      "name": "Webhook - Recebe Mensagem",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -608,
+        240
+      ],
+      "webhookId": "faq-chatbot-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extrai e normaliza a mensagem do usuário\nconst body = $input.first().json.body;\nconst mensagem = (body.mensagem || body.message || '').trim();\nconst sessaoId = body.sessao_id || body.session_id || 'web-' + Date.now();\nconst canal = body.canal || body.channel || 'web';\n\n// Remove acentos e normaliza\nconst normalizada = mensagem\n  .toLowerCase()\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '');\n\nreturn [{\n  json: {\n    mensagem_original: mensagem,\n    mensagem_normalizada: normalizada,\n    sessao_id: sessaoId,\n    canal: canal,\n    is_menu: normalizada === 'menu' || normalizada === 'categorias' || normalizada === 'ajuda' || normalizada === 'oi' || normalizada === 'ola' || normalizada === 'inicio',\n    is_empty: mensagem.length === 0\n  }\n}];"
+      },
+      "id": "b0ffe8da-4dee-462f-b3c9-21c021d3475d",
+      "name": "Processar Mensagem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_empty }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "990661bd-dbf1-4216-80d8-9569e600a824",
+      "name": "Mensagem Vazia?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_menu }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "id": "20372c5c-28ff-418a-ab26-d8d35c9ddecd"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "79b38409-af85-4c41-86cb-571e60360c8f",
+      "name": "Quer ver Menu?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM listar_categorias();",
+        "options": {}
+      },
+      "id": "d0deec17-e1bc-4b12-b6d9-c3ecefc8188d",
+      "name": "PostgreSQL - Listar Categorias",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        48,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "zeYaE40EqsAUQI2h",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const categorias = $input.all().map(item => item.json);\n\nlet menuTexto = '📌 *Menu de Categorias*\\n\\nEscolha um tema ou digite sua dúvida:\\n\\n';\n\ncategorias.forEach((cat, i) => {\n  menuTexto += `${cat.icone} *${cat.nome}* (${cat.total_perguntas} perguntas)\\n`;\n});\n\nmenuTexto += '\\n💬 Ou simplesmente digite sua pergunta que eu busco a resposta!';\n\nreturn [{\n  json: {\n    resposta: menuTexto,\n    tipo: 'menu',\n    categorias: categorias\n  }\n}];"
+      },
+      "id": "e0b76e3b-fc18-477a-aba6-2b15f0e0c430",
+      "name": "Formatar Menu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM buscar_resposta('{{ $json.mensagem_original }}');",
+        "options": {}
+      },
+      "id": "d88f088c-74bd-463b-9172-65e73d225f6b",
+      "name": "PostgreSQL - Buscar Resposta",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        48,
+        448
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "zeYaE40EqsAUQI2h",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const resultados = $input.all().map(item => item.json);\nconst mensagemOriginal = $('Processar Mensagem').first().json.mensagem_original;\n\nlet resposta;\nlet perguntaId = null;\nlet respondida = false;\n\nif (resultados.length === 0 || !resultados[0].pergunta_id) {\n  resposta = '🤔 Desculpe, não encontrei uma resposta para sua pergunta.\\n\\n' +\n    'Tente reformular ou digite *menu* para ver as categorias disponíveis.\\n\\n' +\n    '📞 Se preferir, entre em contato com a Central de Atendimento: (91) 3333-0000';\n} else if (resultados.length === 1) {\n  const r = resultados[0];\n  perguntaId = r.pergunta_id;\n  respondida = true;\n  resposta = `${r.categoria_icone} *${r.categoria_nome}*\\n\\n` +\n    `❓ ${r.pergunta_texto}\\n\\n` +\n    `${r.resposta_texto}\\n\\n` +\n    `_Foi útil? Responda 👍 ou 👎_`;\n} else {\n  // Múltiplos resultados\n  perguntaId = resultados[0].pergunta_id;\n  respondida = true;\n  resposta = `Encontrei ${resultados.length} resultados relacionados:\\n\\n`;\n  resultados.forEach((r, i) => {\n    resposta += `${i + 1}. ${r.categoria_icone} *${r.pergunta_texto}*\\n${r.resposta_texto}\\n\\n`;\n  });\n  resposta += '_Foi útil? Responda 👍 ou 👎_';\n}\n\nreturn [{\n  json: {\n    resposta: resposta,\n    tipo: respondida ? 'resposta' : 'sem_resposta',\n    pergunta_id: perguntaId,\n    respondida: respondida,\n    total_resultados: resultados.length\n  }\n}];"
+      },
+      "id": "e9d747f4-6a72-4368-9605-c4fda894d633",
+      "name": "Formatar Resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO interacoes (sessao_id, mensagem_usuario, pergunta_id, respondida, canal) VALUES ('{{ $('Processar Mensagem').first().json.sessao_id }}', '{{ $('Processar Mensagem').first().json.mensagem_original }}', {{ $json.pergunta_id || 'NULL' }}, {{ $json.respondida }}, '{{ $('Processar Mensagem').first().json.canal }}');",
+        "options": {}
+      },
+      "id": "d5d04487-5134-4ca6-b04c-5fe5539ed497",
+      "name": "PostgreSQL - Registrar Interação",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        496,
+        448
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "zeYaE40EqsAUQI2h",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, resposta: $json.resposta, tipo: $json.tipo || 'menu' }) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c94210e4-f7e9-4ea2-ae9c-ced632a232f3",
+      "name": "Responder - Menu",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        496,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, resposta: $json.resposta, tipo: $json.tipo, pergunta_id: $json.pergunta_id }) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "1d5e3855-387a-41f3-befe-f4d4129df3d5",
+      "name": "Responder - FAQ",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        720,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: false, resposta: 'Por favor, envie uma mensagem.', tipo: 'erro' }) }}",
+        "options": {}
+      },
+      "id": "bab2da21-3c83-4835-8711-25d3b7410634",
+      "name": "Responder - Vazio",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        48,
+        48
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Recebe Mensagem": {
+      "main": [
+        [
+          {
+            "node": "Processar Mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Processar Mensagem": {
+      "main": [
+        [
+          {
+            "node": "Mensagem Vazia?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Quer ver Menu?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensagem Vazia?": {
+      "main": [
+        [
+          {
+            "node": "Responder - Vazio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quer ver Menu?": {
+      "main": [
+        [
+          {
+            "node": "PostgreSQL - Listar Categorias",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PostgreSQL - Buscar Resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostgreSQL - Listar Categorias": {
+      "main": [
+        [
+          {
+            "node": "Formatar Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Menu": {
+      "main": [
+        [
+          {
+            "node": "Responder - Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostgreSQL - Buscar Resposta": {
+      "main": [
+        [
+          {
+            "node": "Formatar Resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Resposta": {
+      "main": [
+        [
+          {
+            "node": "PostgreSQL - Registrar Interação",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Responder - FAQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "bdf7ca24-c724-4aec-9e5f-2dfc99586627",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d820b6081d7969ed06639c730a75430e1889c2bb46aa4cd9c9ab683095fc1601"
+  },
+  "id": "k6jU9-z3qgiNjiNzBNRc-",
+  "tags": []
+}
